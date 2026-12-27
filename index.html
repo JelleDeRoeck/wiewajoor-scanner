@@ -36,12 +36,12 @@
   <button id="play" disabled>Speil</button>
   <button id="reveal" disabled>Toeinen</button>
 </div>
-<div id="status">v6</div>
+<div id="status">v8</div>
 
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <script>
 // Paste the address of your own Cloudflare Worker here, without a slash at the end.
-const HELPER = 'https://kortjen-opzoeken.j-de-roeck06.workers.dev/';
+const HELPER = 'https://kortjen-opzoeken.j-de-roeck06.workers.dev';
 
 const $ = id => document.getElementById(id);
 const say = text => { $('status').textContent = text; };
