@@ -32,17 +32,21 @@
   <video id="cam" playsinline muted></video>
 </div>
 <div class="row">
-  <button id="scan">Scan card</button>
-  <button id="play" disabled>Play</button>
-  <button id="reveal" disabled>Reveal</button>
+  <button id="scan">Scan kortjen</button>
+  <button id="play" disabled>Speil</button>
+  <button id="reveal" disabled>Toeinen</button>
 </div>
 <div id="status"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <script>
+// Paste the address of your own Cloudflare Worker here, without a slash at the end.
+const HELPER = 'https://kortjen-opzoeken.j-de-roeck06.workers.dev/';
+
 const $ = id => document.getElementById(id);
 const say = text => { $('status').textContent = text; };
 let player, ready = false, song = null, stream = null;
+let scanNr = 0;
 let spotifyApi = null, spotify = null, spotifyPlaying = false;
 
 // PARSE-START
@@ -131,6 +135,29 @@ function stopScan() {
   $('scan').textContent = 'Scan card';
 }
 
+async function handleCode(text) {
+  const nr = ++scanNr;
+  let link = text.trim();
+  const card = link.match(/^https?:\/\/(?:www\.)?wiewajoor\.be\/(\d+)\/?$/i);
+  if (card) {
+    say('Looking up card...');
+    try {
+      const res = await fetch(HELPER + '/' + card[1]);
+      const data = await res.json();
+      if (!data.url) throw new Error(data.error);
+      link = data.url;
+    } catch (e) {
+      if (nr === scanNr) say('Could not look up this card: ' + e.message);
+      return;
+    }
+    if (nr !== scanNr) return;   // another scan started meanwhile
+  }
+  const s = parseSong(link);
+  if (s) { setSong(s); say('Card scanned. Press Play.'); }
+  // Never show a looked up link, it could give the song away.
+  else say(card ? 'This card does not lead to a playable song.' : 'Not a song card: ' + text);
+}
+
 const canvas = document.createElement('canvas');
 const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
@@ -147,9 +174,7 @@ function tick() {
     const code = jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' });
     if (code && code.data) {
       stopScan();
-      const s = parseSong(code.data);
-      if (s) { setSong(s); say('Card scanned. Press Play.'); }
-      else say('Not a direct YouTube or Spotify track link: ' + code.data);
+      handleCode(code.data);
       return;
     }
   }
@@ -158,6 +183,7 @@ function tick() {
 
 $('scan').onclick = async () => {
   if (stream) return stopScan();
+  scanNr++;
   pauseAll();
   setSong(null);
   say('');
