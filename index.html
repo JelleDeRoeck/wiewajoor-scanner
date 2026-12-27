@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Mystery song</title>
+<style>
+  body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-content: center;
+         gap: 20px; justify-items: center; background: #111; color: #eee; font: 18px system-ui; }
+  #stage { position: relative; width: min(92vw, 480px); aspect-ratio: 4/3; overflow: hidden;
+           border-radius: 14px; }
+  #stage iframe, #player { width: 100%; height: 100%; }
+  #yt, #sp { position: absolute; inset: 0; visibility: hidden; }
+  .youtube #yt, .spotify #sp { visibility: visible; }
+  #cover, #cam { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #cover { z-index: 2; display: grid; place-content: center; background: #262626; font-size: 90px; }
+  #cam { z-index: 3; object-fit: cover; display: none; }
+  .scanning #cam { display: block; }
+  .revealed #cover { display: none; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+  button { font: inherit; padding: 16px 26px; border: 0; border-radius: 10px; }
+  button:disabled { opacity: .4; }
+  #status { min-height: 3em; max-width: 90vw; text-align: center; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="yt"><div id="player"></div></div>
+  <div id="sp"><div id="spotify"></div></div>
+  <div id="cover">?</div>
+  <video id="cam" playsinline muted></video>
+</div>
+<div class="row">
+  <button id="scan">Scan card</button>
+  <button id="play" disabled>Play</button>
+  <button id="reveal" disabled>Reveal</button>
+</div>
+<div id="status"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const say = text => { $('status').textContent = text; };
+let player, ready = false, song = null, stream = null;
+let spotifyApi = null, spotify = null, spotifyPlaying = false;
+
+// PARSE-START
+function parseSong(text) {
+  const sp = text.trim().match(/^(?:spotify:track:|https?:\/\/open\.spotify\.com\/(?:intl-[\w-]+\/)?(?:embed\/)?track\/)([A-Za-z0-9]{22})(?![A-Za-z0-9])/);
+  if (sp) return { type: 'spotify', uri: 'spotify:track:' + sp[1] };
+  let url;
+  try { url = new URL(text.trim()); } catch { return null; }
+  const host = url.hostname.replace(/^(www|m|music)\./, '');
+  let id = null;
+  if (host === 'youtu.be') id = url.pathname.split('/')[1];
+  else if (host === 'youtube.com' || host === 'youtube-nocookie.com')
+    id = url.searchParams.get('v') ||
+         (url.pathname.match(/^\/(?:embed|shorts|live|v)\/([^/]+)/) || [])[1];
+  if (!/^[\w-]{11}$/.test(id || '')) return null;
+  const t = url.searchParams.get('t') || url.searchParams.get('start') || '';
+  const m = t.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/) || [];
+  return { type: 'youtube', videoId: id, startSeconds: (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) };
+}
+// PARSE-END
+
+function setSong(s) {
+  song = s;
+  document.body.classList.remove('revealed', 'youtube', 'spotify');
+  $('play').textContent = 'Play';
+  if (song) document.body.classList.add(song.type);
+  if (song && song.type === 'youtube' && ready)
+    player.cueVideoById({ videoId: song.videoId, startSeconds: song.startSeconds });
+  if (song && song.type === 'spotify') loadSpotify();
+  updateButtons();
+}
+
+function updateButtons() {
+  const ok = !!song && (song.type === 'youtube' ? ready : !!spotify);
+  $('play').disabled = $('reveal').disabled = !ok;
+}
+
+function loadSpotify() {
+  if (spotify) return spotify.loadUri(song.uri);
+  if (!spotifyApi) return;   // runs again once the API has loaded
+  spotifyApi.createController($('spotify'), { uri: song.uri, width: '100%', height: '100%' }, c => {
+    c.addListener('ready', () => {
+      if (spotify) return;
+      spotify = c;
+      if (song && song.type === 'spotify') c.loadUri(song.uri);
+      updateButtons();
+    });
+    c.addListener('playback_update', e => {
+      spotifyPlaying = !e.data.isPaused;
+      if (song && song.type === 'spotify') $('play').textContent = spotifyPlaying ? 'Pause' : 'Play';
+    });
+  });
+  spotifyApi = null;   // create the controller only once
+}
+
+window.onSpotifyIframeApiReady = api => {
+  spotifyApi = api;
+  if (song && song.type === 'spotify') loadSpotify();
+};
+
+function pauseAll() {
+  if (ready) player.pauseVideo();
+  if (spotify) spotify.pause();
+}
+
+function onYouTubeIframeAPIReady() {
+  player = new YT.Player('player', {
+    playerVars: { controls: 0, playsinline: 1, rel: 0, disablekb: 1 },
+    events: {
+      onReady: () => { ready = true; if (song && song.type === 'youtube') setSong(song); },
+      onStateChange: e => {
+        if (!song || song.type !== 'youtube') return;
+        $('play').textContent = e.data === YT.PlayerState.PLAYING ? 'Pause' : 'Play';
+      },
+      onError: e => say([101, 150].includes(e.data)
+        ? 'This video does not allow embedding, skip this card.'
+        : 'YouTube error ' + e.data)
+    }
+  });
+}
+
+function stopScan() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null;
+  document.body.classList.remove('scanning');
+  $('scan').textContent = 'Scan card';
+}
+
+const canvas = document.createElement('canvas');
+const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+function tick() {
+  if (!stream) return;
+  const cam = $('cam');
+  if (cam.readyState >= 2 && cam.videoWidth) {
+    const scale = Math.min(1, 640 / cam.videoWidth);
+    canvas.width = cam.videoWidth * scale;
+    canvas.height = cam.videoHeight * scale;
+    ctx.drawImage(cam, 0, 0, canvas.width, canvas.height);
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    // attemptBoth also reads white on black codes
+    const code = jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' });
+    if (code && code.data) {
+      stopScan();
+      const s = parseSong(code.data);
+      if (s) { setSong(s); say('Card scanned. Press Play.'); }
+      else say('Not a direct YouTube or Spotify track link: ' + code.data);
+      return;
+    }
+  }
+  requestAnimationFrame(tick);
+}
+
+$('scan').onclick = async () => {
+  if (stream) return stopScan();
+  pauseAll();
+  setSong(null);
+  say('');
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    $('cam').srcObject = stream;
+    document.body.classList.add('scanning');
+    $('scan').textContent = 'Cancel';
+    await $('cam').play();
+    tick();
+  } catch (e) {
+    stopScan();
+    say('Camera not available: ' + e.message + '. The page must run over https.');
+  }
+};
+
+// Playback starts inside a real tap, so the browser allows sound.
+$('play').onclick = () => {
+  if (song.type === 'spotify') { say(''); return spotify.togglePlay(); }
+  if (player.getPlayerState() === YT.PlayerState.PLAYING) return player.pauseVideo();
+  say('');
+  player.unMute();
+  player.setVolume(100);
+  player.playVideo();
+};
+$('reveal').onclick = () => document.body.classList.add('revealed');
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+<script src="https://open.spotify.com/embed/iframe-api/v1" async></script>
+</body>
+</html>
