@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="nl-BE">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -32,11 +32,11 @@
   <video id="cam" playsinline muted></video>
 </div>
 <div class="row">
-  <button id="scan">Scan kortjen</button>
-  <button id="play" disabled>Speil</button>
+  <button id="scan">Scant kortjen</button>
+  <button id="play" disabled>Speilt</button>
   <button id="reveal" disabled>Toeinen</button>
 </div>
-<div id="status">v8</div>
+<div id="status">v9</div>
 
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <script>
@@ -71,7 +71,7 @@ function parseSong(text) {
 function setSong(s) {
   song = s;
   document.body.classList.remove('revealed', 'youtube', 'spotify');
-  $('play').textContent = 'Play';
+  $('play').textContent = 'Speilt';
   if (song) document.body.classList.add(song.type);
   if (song && song.type === 'youtube' && ready)
     player.cueVideoById({ videoId: song.videoId, startSeconds: song.startSeconds });
@@ -96,7 +96,7 @@ function loadSpotify() {
     });
     c.addListener('playback_update', e => {
       spotifyPlaying = !e.data.isPaused;
-      if (song && song.type === 'spotify') $('play').textContent = spotifyPlaying ? 'Pause' : 'Play';
+      if (song && song.type === 'spotify') $('play').textContent = spotifyPlaying ? 'Stopt' : 'Speilt';
     });
   });
   spotifyApi = null;   // create the controller only once
@@ -119,11 +119,11 @@ function onYouTubeIframeAPIReady() {
       onReady: () => { ready = true; if (song && song.type === 'youtube') setSong(song); },
       onStateChange: e => {
         if (!song || song.type !== 'youtube') return;
-        $('play').textContent = e.data === YT.PlayerState.PLAYING ? 'Pause' : 'Play';
+        $('play').textContent = e.data === YT.PlayerState.PLAYING ? 'Stopt' : 'Speilt';
       },
       onError: e => say([101, 150].includes(e.data)
-        ? 'This video does not allow embedding, skip this card.'
-        : 'YouTube error ' + e.data)
+        ? 'Tees eireken mag ier ni speilen. Pakt een ander kortjen.'
+        : 'Ambras mè YouTube: ' + e.data)
     }
   });
 }
@@ -132,7 +132,7 @@ function stopScan() {
   if (stream) stream.getTracks().forEach(t => t.stop());
   stream = null;
   document.body.classList.remove('scanning');
-  $('scan').textContent = 'Scan card';
+  $('scan').textContent = 'Scant kortjen';
 }
 
 async function handleCode(text) {
@@ -140,22 +140,22 @@ async function handleCode(text) {
   let link = text.trim().replace(/^URL:\s*/i, '');
   const card = link.match(/^(?:https?:\/\/)?(?:[\w-]+\.)*wiewajoor\.be\/(?:[^?#]*\/)?(\d+)\/?(?:[?#].*)?$/i);
   if (card) {
-    say('Looking up card...');
+    say('Rezzekes wachten...');
     try {
       const res = await fetch(HELPER + '/' + card[1]);
       const data = await res.json();
       if (!data.url) throw new Error(data.error);
       link = data.url;
     } catch (e) {
-      if (nr === scanNr) say('Could not look up this card: ' + e.message);
+      if (nr === scanNr) say('Ambras mè da kortjen: ' + e.message);
       return;
     }
     if (nr !== scanNr) return;   // another scan started meanwhile
   }
   const s = parseSong(link);
-  if (s) { setSong(s); say('Card scanned. Press Play.'); }
+  if (s) { setSong(s); say('’t Kortjen ès gescand. Na meigde speilen!'); }
   // Never show a looked up link, it could give the song away.
-  else say(card ? 'This card does not lead to a playable song.' : 'Not a song card: ' + text);
+  else say(card ? 'Tees kortjen kaan ni speilen. Pakt een ander.' : 'Da kortjen ès ni van ’t spel: ' + text);
 }
 
 const canvas = document.createElement('canvas');
@@ -191,12 +191,12 @@ $('scan').onclick = async () => {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
     $('cam').srcObject = stream;
     document.body.classList.add('scanning');
-    $('scan').textContent = 'Cancel';
+    $('scan').textContent = 'Stopt';
     await $('cam').play();
     tick();
   } catch (e) {
     stopScan();
-    say('Camera not available: ' + e.message + '. The page must run over https.');
+    say('Ambras mè de camera: ' + e.message);
   }
 };
 
