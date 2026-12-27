@@ -11,8 +11,9 @@
   #stage { position: relative; width: min(92vw, 480px); aspect-ratio: 4/3; overflow: hidden;
            border-radius: 14px; }
   #stage iframe, #player { width: 100%; height: 100%; }
-  #yt, #sp { position: absolute; inset: 0; visibility: hidden; }
-  .youtube #yt, .spotify #sp { visibility: visible; }
+  /* Players always stay rendered under the cover: iPhones can fail to redraw a player that was hidden. */
+  #yt, #sp { position: absolute; inset: 0; z-index: 0; background: #262626; }
+  .youtube #yt, .spotify #sp { z-index: 1; }
   #cover, #cam { position: absolute; inset: 0; width: 100%; height: 100%; }
   #cover { z-index: 2; display: grid; place-content: center; background: #262626; font-size: 90px; }
   #cam { z-index: 3; object-fit: cover; display: none; }
@@ -36,7 +37,7 @@
   <button id="play" disabled>Speilt</button>
   <button id="reveal" disabled>Toeinen</button>
 </div>
-<div id="status">v9</div>
+<div id="status">v12</div>
 
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <script>
@@ -44,9 +45,12 @@
 const HELPER = 'https://kortjen-opzoeken.j-de-roeck06.workers.dev';
 
 const $ = id => document.getElementById(id);
+const TAP = 'Na meigde speilen!';
 const say = text => { $('status').textContent = text; };
 let player, ready = false, song = null, stream = null;
-let scanNr = 0;
+let scanNr = 0, primed = false, songFailed = false;
+// Any embeddable video: played muted and hidden on the first tap on Scan, to unlock sound on iPhones.
+const PRIMER = 'tcB4k9nekTg';
 let spotifyApi = null, spotify = null, spotifyPlaying = false;
 
 // PARSE-START
@@ -68,15 +72,36 @@ function parseSong(text) {
 }
 // PARSE-END
 
-function setSong(s) {
+function setSong(s, autoplay = false) {
   song = s;
+  songFailed = false;
   document.body.classList.remove('revealed', 'youtube', 'spotify');
   $('play').textContent = 'Speilt';
   if (song) document.body.classList.add(song.type);
-  if (song && song.type === 'youtube' && ready)
-    player.cueVideoById({ videoId: song.videoId, startSeconds: song.startSeconds });
-  if (song && song.type === 'spotify') loadSpotify();
+  if (song && song.type === 'youtube' && ready) {
+    const v = { videoId: song.videoId, startSeconds: song.startSeconds };
+    if (autoplay) {
+      player.loadVideoById(v);
+      player.unMute();
+      player.setVolume(100);
+    } else player.cueVideoById(v);
+  }
+  if (song && song.type === 'spotify') loadSpotify(autoplay);
   updateButtons();
+}
+
+function isPlaying() {
+  return !!song && (song.type === 'youtube'
+    ? ready && [YT.PlayerState.PLAYING, YT.PlayerState.BUFFERING].includes(player.getPlayerState())
+    : spotifyPlaying);
+}
+
+// Runs inside the tap on Scan, so the browser counts it as started by the user.
+function primeYouTube() {
+  if (primed || !ready) return;
+  primed = true;
+  player.mute();
+  player.loadVideoById(PRIMER);
 }
 
 function updateButtons() {
@@ -84,19 +109,28 @@ function updateButtons() {
   $('play').disabled = $('reveal').disabled = !ok;
 }
 
-function loadSpotify() {
-  if (spotify) return spotify.loadUri(song.uri);
+function startSpotify(autoplay) {
+  spotifyPlaying = false;
+  spotify.loadUri(song.uri);
+  if (autoplay) spotify.play();
+}
+
+function loadSpotify(autoplay) {
+  if (spotify) return startSpotify(autoplay);
   if (!spotifyApi) return;   // runs again once the API has loaded
   spotifyApi.createController($('spotify'), { uri: song.uri, width: '100%', height: '100%' }, c => {
     c.addListener('ready', () => {
       if (spotify) return;
       spotify = c;
-      if (song && song.type === 'spotify') c.loadUri(song.uri);
+      if (song && song.type === 'spotify') startSpotify(autoplay);
       updateButtons();
     });
     c.addListener('playback_update', e => {
       spotifyPlaying = !e.data.isPaused;
-      if (song && song.type === 'spotify') $('play').textContent = spotifyPlaying ? 'Stopt' : 'Speilt';
+      if (song && song.type === 'spotify') {
+        $('play').textContent = spotifyPlaying ? 'Stopt' : 'Speilt';
+        if (spotifyPlaying && $('status').textContent === TAP) say('');
+      }
     });
   });
   spotifyApi = null;   // create the controller only once
@@ -104,7 +138,7 @@ function loadSpotify() {
 
 window.onSpotifyIframeApiReady = api => {
   spotifyApi = api;
-  if (song && song.type === 'spotify') loadSpotify();
+  if (song && song.type === 'spotify') loadSpotify(true);
 };
 
 function pauseAll() {
@@ -118,12 +152,16 @@ function onYouTubeIframeAPIReady() {
     events: {
       onReady: () => { ready = true; if (song && song.type === 'youtube') setSong(song); },
       onStateChange: e => {
-        if (!song || song.type !== 'youtube') return;
+        if (!song || song.type !== 'youtube') {
+          if (e.data === YT.PlayerState.PLAYING) player.pauseVideo();   // the primer, or a late start
+          return;
+        }
+        if (e.data === YT.PlayerState.PLAYING && $('status').textContent === TAP) say('');
         $('play').textContent = e.data === YT.PlayerState.PLAYING ? 'Stopt' : 'Speilt';
       },
-      onError: e => say([101, 150].includes(e.data)
+      onError: e => { if (!song || song.type !== 'youtube') return; songFailed = true; say([101, 150].includes(e.data)
         ? 'Tees eireken mag ier ni speilen. Pakt een ander kortjen.'
-        : 'Ambras mè YouTube: ' + e.data)
+        : 'Ambras mè YouTube: ' + e.data); }
     }
   });
 }
@@ -153,7 +191,12 @@ async function handleCode(text) {
     if (nr !== scanNr) return;   // another scan started meanwhile
   }
   const s = parseSong(link);
-  if (s) { setSong(s); say('’t Kortjen ès gescand. Na meigde speilen!'); }
+  if (s) {
+    say('');
+    setSong(s, true);
+    // Browser refused to start by itself: ask for a tap.
+    setTimeout(() => { if (nr === scanNr && !songFailed && !isPlaying()) say(TAP); }, 3500);
+  }
   // Never show a looked up link, it could give the song away.
   else say(card ? 'Tees kortjen kaan ni speilen. Pakt een ander.' : 'Da kortjen ès ni van ’t spel: ' + text);
 }
@@ -186,6 +229,7 @@ $('scan').onclick = async () => {
   scanNr++;
   pauseAll();
   setSong(null);
+  primeYouTube();
   say('');
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
@@ -209,7 +253,13 @@ $('play').onclick = () => {
   player.setVolume(100);
   player.playVideo();
 };
-$('reveal').onclick = () => document.body.classList.add('revealed');
+$('reveal').onclick = () => {
+  document.body.classList.add('revealed');
+  if (song.type !== 'youtube') return;
+  // Also show the title as text, so revealing never depends on the video alone.
+  const d = player.getVideoData ? player.getVideoData() : null;
+  if (d && d.title) say(d.title + (d.author ? ' (' + d.author + ')' : ''));
+};
 </script>
 <script src="https://www.youtube.com/iframe_api"></script>
 <script src="https://open.spotify.com/embed/iframe-api/v1" async></script>
