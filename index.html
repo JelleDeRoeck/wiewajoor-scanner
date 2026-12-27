@@ -36,7 +36,7 @@
   <button id="play" disabled>Speil</button>
   <button id="reveal" disabled>Toeinen</button>
 </div>
-<div id="status">v5</div>
+<div id="status">v6</div>
 
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <script>
@@ -137,7 +137,7 @@ function stopScan() {
 
 async function handleCode(text) {
   const nr = ++scanNr;
-  let link = text.trim();
+  let link = text.trim().replace(/^URL:\s*/i, '');
   const card = link.match(/^(?:https?:\/\/)?(?:[\w-]+\.)*wiewajoor\.be\/(?:[^?#]*\/)?(\d+)\/?(?:[?#].*)?$/i);
   if (card) {
     say('Looking up card...');
