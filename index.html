@@ -21,6 +21,8 @@
   .revealed #cover { display: none; }
   .row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
   button { font: inherit; padding: 16px 26px; border: 0; border-radius: 10px; }
+  #open { display: none; color: #111; background: #1ed760; text-decoration: none; padding: 16px 26px; border-radius: 10px; }
+  .spotify #open { display: inline-block; }
   button:disabled { opacity: .4; }
   #status { min-height: 3em; max-width: 90vw; text-align: center; overflow-wrap: anywhere; }
 </style>
@@ -36,8 +38,9 @@
   <button id="scan">Scant kortjen</button>
   <button id="play" disabled>Speilt</button>
   <button id="reveal" disabled>Toeinen</button>
+  <a id="open" target="_blank" rel="noopener">Oepent in Spotifaaj</a>
 </div>
-<div id="status">v12</div>
+<div id="status">v14</div>
 
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <script>
@@ -78,6 +81,8 @@ function setSong(s, autoplay = false) {
   document.body.classList.remove('revealed', 'youtube', 'spotify');
   $('play').textContent = 'Speilt';
   if (song) document.body.classList.add(song.type);
+  if (song && song.type === 'spotify')
+    $('open').href = 'https://open.spotify.com/track/' + song.uri.split(':')[2];
   if (song && song.type === 'youtube' && ready) {
     const v = { videoId: song.videoId, startSeconds: song.startSeconds };
     if (autoplay) {
@@ -253,6 +258,8 @@ $('play').onclick = () => {
   player.setVolume(100);
   player.playVideo();
 };
+// Stop the preview, so it doesn't play over the Spotify app.
+$('open').onclick = () => { if (spotify) spotify.pause(); };
 $('reveal').onclick = () => {
   document.body.classList.add('revealed');
   if (song.type !== 'youtube') return;
